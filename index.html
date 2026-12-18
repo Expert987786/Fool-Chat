@@ -29,17 +29,20 @@
   <label><input type="checkbox" id="speakOut"> Read answers aloud</label>
   <button id="clear" style="float:right;font-size:.85rem;padding:3px 8px">Clear chat</button>
 </div>
-
+<div class="opts">
+  <input id="keybox" type="password" placeholder="Paste Gemini API key" style="width:65%;padding:6px">
+  <button id="savekey" style="padding:6px 10px">Save key</button>
+</div>
 <script>
 // ====== SETTINGS ======
 // Paste a NEW key here (delete the old one in AI Studio first).
 let API_KEY = localStorage.getItem("gemini_key") || "";
 function ensureKey(){
   if (!API_KEY){
-    API_KEY = (prompt("Paste your Gemini API key (saved only in this browser):") || "").trim();
-    if (API_KEY) localStorage.setItem("gemini_key", API_KEY);
+    add("err", "Key needed", "Paste your Gemini API key in the box at the bottom, press Save key, then send your message again.");
+    return false;
   }
-  return !!API_KEY;
+  return true;
 }
 
 // Models are tried in order. If one is unavailable (404) or out of quota (429),
