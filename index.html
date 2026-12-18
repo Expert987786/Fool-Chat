@@ -3,50 +3,49 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>My Chatbot</title>
-<link rel="stylesheet" href="style.css">
+<title>Fool Chat</title>
 <style>
-  body{font-family:system-ui,sans-serif;max-width:700px;margin:30px auto;padding:0 12px}
-  #log{height:380px;border:1px solid #ccc;border-radius:8px;padding:10px;overflow:auto;background:#fafafa}
-  .msg{margin:8px 0;white-space:pre-wrap;line-height:1.45}
-  .you{color:#0b57d0}.err{color:#b3261e}.note{color:#777;font-size:.85em}
-  #row{display:flex;gap:6px;margin-top:8px}
-  #q{flex:1;padding:8px;font-size:1rem}
-  button{padding:8px 12px;font-size:1rem;cursor:pointer}
-  .opts{margin-top:8px;font-size:.9rem}
+  *{box-sizing:border-box}
+  body{margin:0;background:#070b14;color:#e6e9f2;font-family:system-ui,sans-serif;
+       display:flex;justify-content:center;min-height:100dvh}
+  #app{width:100%;max-width:720px;padding:14px;display:flex;flex-direction:column;height:100dvh}
+  h2{margin:4px 0 10px;color:#8b8cff}
+  #log{flex:1;overflow:auto;background:#0e1524;border:1px solid #1f2a44;border-radius:12px;padding:10px}
+  .msg{margin:8px 0;padding:10px 12px;border-radius:10px;white-space:pre-wrap;line-height:1.5;word-break:break-word}
+  .you{background:#243058;color:#cfe0ff}
+  .bot{background:#141d33}
+  .err{background:#3a1a24;color:#ff9aa8}
+  .note{background:transparent;color:#8791ad;font-size:.85em;padding:2px 12px}
+  #row{display:flex;gap:6px;margin-top:10px}
+  #q{flex:1;min-width:0;padding:11px;font-size:16px;border-radius:10px;border:1px solid #26334f;background:#0e1524;color:#fff}
+  button{padding:10px 14px;font-size:16px;border-radius:10px;border:0;cursor:pointer;color:#fff;background:#5a67e8}
+  #mic{background:#1a2742}
+  .opts{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0 4px;font-size:.9rem;color:#aab3cc}
+  #clear{margin-left:auto;font-size:.8rem;padding:5px 10px;background:#2a1a26;color:#ff9aa8}
 </style>
 </head>
 <body>
-<h3> Fool chat </h3>
-<div id="log"></div>
-<div id="row">
-  <input id="q" placeholder="Type a question or press the mic..." autocomplete="off">
-  <button id="send">Send</button>
-  <button id="mic">🎤 Speak</button>
+<div id="app">
+  <h2>Fool chat</h2>
+  <div id="log"></div>
+  <div id="row">
+    <input id="q" placeholder="Type a question or tap the mic..." autocomplete="off">
+    <button id="send">Send</button>
+    <button id="mic">🎤</button>
+  </div>
+  <div class="opts">
+    <label><input type="checkbox" id="useSearch"> Google Search</label>
+    <label><input type="checkbox" id="speakOut"> Read aloud</label>
+    <button id="clear">Clear</button>
+  </div>
 </div>
-<div class="opts">
-  <label><input type="checkbox" id="useSearch"> Use Google Search (more current answers, may hit limits)</label><br>
-  <label><input type="checkbox" id="speakOut"> Read answers aloud</label>
-  <button id="clear" style="float:right;font-size:.85rem;padding:3px 8px">Clear chat</button>
-</div>
-<div class="opts">
-  <input id="keybox" type="password" placeholder="Paste Gemini API key" style="width:65%;padding:6px">
-  <button id="savekey" style="padding:6px 10px">Save key</button>
-</div>
+
 <script>
 // ====== SETTINGS ======
-// Paste a NEW key here (delete the old one in AI Studio first).
-let API_KEY = localStorage.getItem("gemini_key") || "";
-function ensureKey(){
-  if (!API_KEY){
-    add("err", "Key needed", "Paste your Gemini API key in the box at the bottom, press Save key, then send your message again.");
-    return false;
-  }
-  return true;
-}
+// Paste your key between the quotes. Nothing else needs to change.
+const API_KEY = "PASTE_YOUR_KEY_HERE";
 
-// Models are tried in order. If one is unavailable (404) or out of quota (429),
-// the next one is tried automatically. Edit this list using the names in AI Studio.
+// Tried in order; if one is unavailable (404) or out of quota (429), the next is used.
 const MODELS = ["gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-3.5-flash"];
 
 const SYSTEM_PROMPT = "You are a helpful assistant. Answer accurately and concisely. " +
@@ -55,33 +54,29 @@ const SYSTEM_PROMPT = "You are a helpful assistant. Answer accurately and concis
 
 const $ = id => document.getElementById(id);
 const log = $("log"), box = $("q");
-let history = [];   // conversation memory so follow-up questions work
+let history = [];
 let busy = false;
 
 function add(cls, who, text){
   const d = document.createElement("div");
   d.className = "msg " + cls;
-  const b = document.createElement("b");
-  b.textContent = who + ": ";
-  d.appendChild(b);
-  d.appendChild(document.createTextNode(text));   // textContent-safe, no HTML injection
+  if (who){
+    const b = document.createElement("b");
+    b.textContent = who + ": ";
+    d.appendChild(b);
+  }
+  d.appendChild(document.createTextNode(text));
   log.appendChild(d);
   log.scrollTop = log.scrollHeight;
   return d;
 }
 
 async function callModel(model, useSearch){
-  const body = {
-    systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-    contents: history
-  };
+  const body = { systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] }, contents: history };
   if (useSearch) body.tools = [{ google_search: {} }];
-
   const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-    { method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": API_KEY },
-      body: JSON.stringify(body) });
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(API_KEY)}`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
   return { ok: res.ok, status: res.status, data };
 }
@@ -95,21 +90,17 @@ async function getAnswer(){
   const wantSearch = $("useSearch").checked;
   let lastErr = "";
   for (const model of MODELS){
-    // try with search (if ticked), then without if that fails
     for (const search of wantSearch ? [true, false] : [false]){
       const r = await callModel(model, search);
       if (r.ok){
         const text = extractText(r.data);
-        if (text) return { text, model, searchDropped: wantSearch && !search };
-        lastErr = "The model returned an empty answer (it may have been blocked).";
+        if (text) return { text, searchDropped: wantSearch && !search };
+        lastErr = "The model returned an empty answer.";
         continue;
       }
       lastErr = r.data?.error?.message || ("HTTP " + r.status);
-      if (r.status === 400 || r.status === 401 || r.status === 403){
-        if (/api key/i.test(lastErr) || r.status === 401 || r.status === 403)
-          throw new Error("API key problem: " + lastErr);
-      }
-      // 404 / 429 / other: fall through and try next option
+      if (r.status === 401 || r.status === 403 || /api key/i.test(lastErr))
+        throw new Error("API key problem: " + lastErr);
     }
   }
   throw new Error("All models failed. Last error: " + lastErr);
@@ -119,58 +110,51 @@ async function ask(){
   if (busy) return;
   const question = box.value.trim();
   if (!question) return;
-  if (!ensureKey()) return;
-
+  if (API_KEY.startsWith("PASTE")){
+    add("err", "Error", "The API key hasn't been added to the code yet.");
+    return;
+  }
   box.value = "";
   add("you", "You", question);
   history.push({ role: "user", parts: [{ text: question }] });
   busy = true;
-  const thinking = add("note", "Bot", "thinking...");
-
+  const thinking = add("note", "", "thinking...");
   try {
-    const { text, model, searchDropped } = await getAnswer();
+    const { text, searchDropped } = await getAnswer();
     thinking.remove();
     history.push({ role: "model", parts: [{ text }] });
-    add("", "Bot", text);
-    if (searchDropped) add("note", "Note", "Search was unavailable, so this answer is from the model alone.");
-    console.log("Answered by", model);
+    add("bot", "Bot", text);
+    if (searchDropped) add("note", "", "Search was unavailable, so this answer is from the model alone.");
     if ($("speakOut").checked) speak(text);
-    } catch (e){
-    if (/api key/i.test(e.message)) { localStorage.removeItem("gemini_key"); API_KEY = ""; }
+  } catch (e){
     thinking.remove();
     history.pop();
     let msg = e.message;
-    if (/quota|429|RESOURCE_EXHAUSTED/i.test(msg))
-      msg += "  → Free limit reached. Wait a minute, or check aistudio.google.com/rate-limit.";
+    if (e instanceof TypeError) msg = "Can't reach Google. Check your internet connection.";
+    else if (/quota|429|RESOURCE_EXHAUSTED/i.test(msg)) msg += "  → Free limit reached. Wait a minute and try again.";
     add("err", "Error", msg);
   } finally {
     busy = false;
-    box.focus();
   }
 }
-const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(API_KEY)}`,
-    { method: "POST",
-      headers: { "Content-Type": "application/json" },
-// ----- Voice input -----
+
+// ----- Voice input (Chrome/Edge/Android Chrome/Safari; Brave blocks it) -----
 let recog = null;
 function listen(){
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) return alert("Voice input isn't supported in this browser. Use Chrome or Edge.");
-  if (recog) { recog.stop(); return; }
+  if (!SR){ add("err", "Mic", "Voice input isn't supported in this browser. Try Chrome or Edge."); return; }
+  if (recog){ recog.stop(); return; }
   recog = new SR();
   recog.lang = "en-US";
-  recog.interimResults = false;
-  $("mic").textContent = "🛑 Listening...";
+  $("mic").textContent = "🛑";
   recog.onresult = e => { box.value = e.results[0][0].transcript; ask(); };
   recog.onerror = e => add("err", "Mic", "Voice error: " + e.error +
-    (e.error === "not-allowed" ? " (allow microphone access for this site)" :
-     e.error === "network" ? " (Brave blocks speech recognition; try Chrome or Edge)" : ""));
-  recog.onend = () => { recog = null; $("mic").textContent = "🎤 Speak"; };
+    (e.error === "not-allowed" ? " (allow microphone access)" :
+     e.error === "network" ? " (this browser blocks speech recognition; try Chrome or Edge)" : ""));
+  recog.onend = () => { recog = null; $("mic").textContent = "🎤"; };
   recog.start();
 }
 
-// ----- Voice output -----
 function speak(text){
   if (!("speechSynthesis" in window)) return;
   speechSynthesis.cancel();
@@ -179,7 +163,7 @@ function speak(text){
 
 $("send").onclick = ask;
 $("mic").onclick = listen;
-$("clear").onclick = () => { history = []; log.innerHTML = ""; speechSynthesis.cancel(); };
+$("clear").onclick = () => { history = []; log.innerHTML = ""; if ("speechSynthesis" in window) speechSynthesis.cancel(); };
 box.addEventListener("keydown", e => { if (e.key === "Enter") ask(); });
 </script>
 </body>
