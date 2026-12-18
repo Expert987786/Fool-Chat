@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Chatbot</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body{font-family:system-ui,sans-serif;max-width:700px;margin:30px auto;padding:0 12px}
+  #log{height:380px;border:1px solid #ccc;border-radius:8px;padding:10px;overflow:auto;background:#fafafa}
+  .msg{margin:8px 0;white-space:pre-wrap;line-height:1.45}
+  .you{color:#0b57d0}.err{color:#b3261e}.note{color:#777;font-size:.85em}
+  #row{display:flex;gap:6px;margin-top:8px}
+  #q{flex:1;padding:8px;font-size:1rem}
+  button{padding:8px 12px;font-size:1rem;cursor:pointer}
+  .opts{margin-top:8px;font-size:.9rem}
+</style>
+</head>
+<body>
+<h3> Fool chat </h3>
+<div id="log"></div>
+<div id="row">
+  <input id="q" placeholder="Type a question or press the mic..." autocomplete="off">
+  <button id="send">Send</button>
+  <button id="mic">🎤 Speak</button>
+</div>
+<div class="opts">
+  <label><input type="checkbox" id="useSearch"> Use Google Search (more current answers, may hit limits)</label><br>
+  <label><input type="checkbox" id="speakOut"> Read answers aloud</label>
+  <button id="clear" style="float:right;font-size:.85rem;padding:3px 8px">Clear chat</button>
+</div>
+
+<script>
+// ====== SETTINGS ======
+// Paste a NEW key here (delete the old one in AI Studio first).
+const API_KEY = "AQ.Ab8RN6JULmZH6LN17Wm55D5cwvsUM_ugHvbRW9Bee-x1SbsWQw";
+
+// Models are tried in order. If one is unavailable (404) or out of quota (429),
+// the next one is tried automatically. Edit this list using the names in AI Studio.
+const MODELS = ["gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-3.5-flash"];
+
+const SYSTEM_PROMPT = "You are a helpful assistant. Answer accurately and concisely. " +
+  "If you are not sure, say so instead of guessing.";
+// ======================
+
+const $ = id => document.getElementById(id);
+const log = $("log"), box = $("q");
+let history = [];   // conversation memory so follow-up questions work
+let busy = false;
+
+function add(cls, who, text){
+  const d = document.createElement("div");
+  d.className = "msg " + cls;
+  const b = document.createElement("b");
+  b.textContent = who + ": ";
+  d.appendChild(b);
+  d.appendChild(document.createTextNode(text));   // textContent-safe, no HTML injection
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+  return d;
+}
+
+async function callModel(model, useSearch){
+  const body = {
+    systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+    contents: history
+  };
+  if (useSearch) body.tools = [{ google_search: {} }];
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+    { method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": API_KEY },
+      body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, data };
+}
+
+function extractText(data){
+  const parts = data?.candidates?.[0]?.content?.parts || [];
+  return parts.map(p => p.text || "").join("").trim();
+}
+
+async function getAnswer(){
+  const wantSearch = $("useSearch").checked;
+  let lastErr = "";
+  for (const model of MODELS){
+    // try with search (if ticked), then without if that fails
+    for (const search of wantSearch ? [true, false] : [false]){
+      const r = await callModel(model, search);
+      if (r.ok){
+        const text = extractText(r.data);
+        if (text) return { text, model, searchDropped: wantSearch && !search };
+        lastErr = "The model returned an empty answer (it may have been blocked).";
+        continue;
+      }
+      lastErr = r.data?.error?.message || ("HTTP " + r.status);
+      if (r.status === 400 || r.status === 401 || r.status === 403){
+        if (/api key/i.test(lastErr) || r.status === 401 || r.status === 403)
+          throw new Error("API key problem: " + lastErr);
+      }
+      // 404 / 429 / other: fall through and try next option
+    }
+  }
+  throw new Error("All models failed. Last error: " + lastErr);
+}
+
+async function ask(){
+  if (busy) return;
+  const question = box.value.trim();
+  if (!question) return;
+  if (API_KEY.startsWith("PASTE")) { add("err", "Error", "Paste your API key into the API_KEY line in the code first."); return; }
+
+  box.value = "";
+  add("you", "You", question);
+  history.push({ role: "user", parts: [{ text: question }] });
+  busy = true;
+  const thinking = add("note", "Bot", "thinking...");
+
+  try {
+    const { text, model, searchDropped } = await getAnswer();
+    thinking.remove();
+    history.push({ role: "model", parts: [{ text }] });
+    add("", "Bot", text);
+    if (searchDropped) add("note", "Note", "Search was unavailable, so this answer is from the model alone.");
+    console.log("Answered by", model);
+    if ($("speakOut").checked) speak(text);
+  } catch (e){
+    thinking.remove();
+    history.pop();   // remove the failed question so history stays valid
+    let msg = e.message;
+    if (/quota|429|RESOURCE_EXHAUSTED/i.test(msg))
+      msg += "  → Free limit reached. Wait a minute, or check aistudio.google.com/rate-limit.";
+    add("err", "Error", msg);
+  } finally {
+    busy = false;
+    box.focus();
+  }
+}
+
+// ----- Voice input -----
+let recog = null;
+function listen(){
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return alert("Voice input isn't supported in this browser. Use Chrome or Edge.");
+  if (recog) { recog.stop(); return; }
+  recog = new SR();
+  recog.lang = "en-US";
+  recog.interimResults = false;
+  $("mic").textContent = "🛑 Listening...";
+  recog.onresult = e => { box.value = e.results[0][0].transcript; ask(); };
+  recog.onerror = e => add("err", "Mic", "Voice error: " + e.error +
+    (e.error === "not-allowed" ? " (allow microphone access for this site)" :
+     e.error === "network" ? " (Brave blocks speech recognition; try Chrome or Edge)" : ""));
+  recog.onend = () => { recog = null; $("mic").textContent = "🎤 Speak"; };
+  recog.start();
+}
+
+// ----- Voice output -----
+function speak(text){
+  if (!("speechSynthesis" in window)) return;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(new SpeechSynthesisUtterance(text.replace(/[*#_`]/g, "")));
+}
+
+$("send").onclick = ask;
+$("mic").onclick = listen;
+$("clear").onclick = () => { history = []; log.innerHTML = ""; speechSynthesis.cancel(); };
+box.addEventListener("keydown", e => { if (e.key === "Enter") ask(); });
+</script>
+</body>
+</html>
