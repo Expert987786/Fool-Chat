@@ -33,7 +33,14 @@
 <script>
 // ====== SETTINGS ======
 // Paste a NEW key here (delete the old one in AI Studio first).
-const API_KEY = "AQ.Ab8RN6LZV1avq3pK1XMkzjLa9SD-FRHdofc9wZmRn3O7Kqotpw";
+let API_KEY = localStorage.getItem("gemini_key") || "";
+function ensureKey(){
+  if (!API_KEY){
+    API_KEY = (prompt("Paste your Gemini API key (saved only in this browser):") || "").trim();
+    if (API_KEY) localStorage.setItem("gemini_key", API_KEY);
+  }
+  return !!API_KEY;
+}
 
 // Models are tried in order. If one is unavailable (404) or out of quota (429),
 // the next one is tried automatically. Edit this list using the names in AI Studio.
@@ -109,7 +116,7 @@ async function ask(){
   if (busy) return;
   const question = box.value.trim();
   if (!question) return;
-  if (API_KEY.startsWith("PASTE")) { add("err", "Error", "Paste your API key into the API_KEY line in the code first."); return; }
+  if (!ensureKey()) return;
 
   box.value = "";
   add("you", "You", question);
@@ -125,9 +132,10 @@ async function ask(){
     if (searchDropped) add("note", "Note", "Search was unavailable, so this answer is from the model alone.");
     console.log("Answered by", model);
     if ($("speakOut").checked) speak(text);
-  } catch (e){
+    } catch (e){
+    if (/api key/i.test(e.message)) { localStorage.removeItem("gemini_key"); API_KEY = ""; }
     thinking.remove();
-    history.pop();   // remove the failed question so history stays valid
+    history.pop();
     let msg = e.message;
     if (/quota|429|RESOURCE_EXHAUSTED/i.test(msg))
       msg += "  → Free limit reached. Wait a minute, or check aistudio.google.com/rate-limit.";
